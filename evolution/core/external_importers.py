@@ -603,6 +603,70 @@ def _parse_scoring_json(text: str) -> Optional[dict]:
 # ── Orchestration ─────────────────────────────────────────────────────────
 
 
+class LillyHotContextImporter:
+    """Import facts from Lilly's hot_context SQLite buffer.
+
+    Lilly writes a rolling 24-72h buffer of user/assistant exchanges and
+    observations to ~/.local/share/lilly/tasks.db (overridable via
+    LILLY_TASK_DB). Every row has `fact`, `source`, `subject`, plus
+    timestamps. This gives us REAL usage data — what Ryan actually asks
+    and what contexts skills get loaded in — not synthetic hypotheticals.
+
+    Output dicts have the same shape as the other importers so
+    RelevanceFilter can score them uniformly.
+    """
+
+    import os as _os
+    DB_PATH = Path(_os.getenv(
+        "LILLY_TASK_DB",
+        str(Path.home() / ".local" / "share" / "lilly" / "tasks.db"),
+    ))
+
+    # Sources worth mining for skill-eval signal. Matches the
+    # _FULL_TEXT_SOURCES set in services/lilly_dossier.py.
+    RELEVANT_SOURCES = (
+        "matrix", "matrix_correction", "chat", "cli", "voice",
+    )
+
+    @staticmethod
+    def extract_messages(limit: int = 0) -> list[dict]:
+        db_path = LillyHotContextImporter.DB_PATH
+        if not db_path.exists():
+            return []
+
+        import sqlite3
+        messages: list[dict] = []
+        conn = sqlite3.connect(str(db_path))
+        try:
+            placeholders = ",".join("?" for _ in LillyHotContextImporter.RELEVANT_SOURCES)
+            cur = conn.execute(
+                f"""SELECT fact, source, subject, created_at
+                    FROM hot_context
+                    WHERE source IN ({placeholders})
+                    ORDER BY created_at DESC""",
+                LillyHotContextImporter.RELEVANT_SOURCES,
+            )
+            for fact, source, subject, created_at in cur:
+                if not fact or len(fact) < 20:
+                    continue
+                if _contains_secret(fact):
+                    continue
+                messages.append({
+                    "source": "lilly-hot-context",
+                    "task_input": fact,
+                    "project": "lilly",
+                    "session_id": subject or "",
+                    "timestamp": created_at,
+                    "origin_source": source,
+                })
+                if limit and len(messages) >= limit:
+                    break
+        finally:
+            conn.close()
+
+        return messages
+
+
 def build_dataset_from_external(
     skill_name: str,
     skill_text: str,
@@ -633,6 +697,7 @@ def build_dataset_from_external(
         "claude-code": ("Claude Code", ClaudeCodeImporter),
         "copilot": ("Copilot", CopilotImporter),
         "hermes": ("Hermes Agent", HermesSessionImporter),
+        "lilly-hot-context": ("Lilly hot_context", LillyHotContextImporter),
     }
 
     for source in sources:
