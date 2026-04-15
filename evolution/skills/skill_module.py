@@ -107,11 +107,26 @@ class SkillModule(dspy.Module):
     @property
     def skill_text(self) -> str:
         """Return the current (possibly evolved) skill text — i.e. the
-        predictor's live instructions after optimization."""
-        try:
-            return self.predictor.signature.instructions or self._initial_skill_text
-        except Exception:
-            return self._initial_skill_text
+        predictor's live instructions after optimization.
+
+        ChainOfThought doesn't expose `.signature` directly; it wraps
+        an inner Predict at `.predict.signature`. GEPA's log says
+        "Proposed new text for predictor.predict" confirming this is
+        where mutated instructions live."""
+        # Try the ChainOfThought inner path first (current wrapping),
+        # then fall back to a direct Predict signature path (if someone
+        # swaps the wrapper), then the initial text.
+        for path in ('predict.signature', 'signature'):
+            obj = self.predictor
+            for part in path.split('.'):
+                obj = getattr(obj, part, None)
+                if obj is None:
+                    break
+            if obj is not None:
+                instructions = getattr(obj, 'instructions', None)
+                if instructions:
+                    return instructions
+        return self._initial_skill_text
 
     def forward(self, task_input: str) -> dspy.Prediction:
         result = self.predictor(task_input=task_input)
