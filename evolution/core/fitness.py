@@ -104,36 +104,53 @@ class LLMJudge:
         )
 
 
-def skill_fitness_metric(example: dspy.Example, prediction: dspy.Prediction, trace=None) -> float:
-    """DSPy-compatible metric function for skill optimization.
-
-    This is what gets passed to dspy.GEPA(metric=...).
-    Returns a float 0-1 score.
-    """
-    # The prediction should have an 'output' field with the agent's response
+def _score_and_feedback(example, prediction) -> tuple[float, str]:
+    """Shared scoring core: returns (score_0_1, one_line_feedback)."""
     agent_output = getattr(prediction, "output", "") or ""
     expected = getattr(example, "expected_behavior", "") or ""
-    task = getattr(example, "task_input", "") or ""
 
     if not agent_output.strip():
-        return 0.0
+        return 0.0, "Agent produced no output."
 
-    # Quick heuristic scoring (for speed during optimization)
-    # Full LLM-as-judge scoring is expensive — use it selectively
-    score = 0.5  # Base score for non-empty output
-
-    # Check if key phrases from expected behavior appear
-    expected_lower = expected.lower()
-    output_lower = agent_output.lower()
-
-    # Simple keyword overlap as a fast proxy
-    expected_words = set(expected_lower.split())
-    output_words = set(output_lower.split())
+    score = 0.5
+    expected_words = set(expected.lower().split())
+    output_words = set(agent_output.lower().split())
+    overlap_ratio = 0.0
     if expected_words:
-        overlap = len(expected_words & output_words) / len(expected_words)
-        score = 0.3 + (0.7 * overlap)
+        overlap_ratio = len(expected_words & output_words) / len(expected_words)
+        score = 0.3 + (0.7 * overlap_ratio)
 
-    return min(1.0, max(0.0, score))
+    score = min(1.0, max(0.0, score))
+    feedback = (
+        f"Output covered {overlap_ratio:.0%} of expected-behavior keywords. "
+        f"Missing rubric terms: "
+        f"{', '.join(sorted(expected_words - output_words)[:6]) or 'none'}."
+    )
+    return score, feedback
+
+
+def skill_fitness_metric(*args, **kwargs):
+    """DSPy-compatible metric for skill optimization.
+
+    Supports two call signatures:
+      * MIPROv2 / Evaluate: (example, prediction, trace=None) → float
+      * GEPA (DSPy 3.1+):   (gold, pred, trace, pred_name, pred_trace)
+                            → dspy.Prediction(score, feedback)
+
+    We detect which caller we're in by arg count.
+    """
+    # Unified positional extraction
+    example = args[0] if len(args) >= 1 else kwargs.get("example") or kwargs.get("gold")
+    prediction = args[1] if len(args) >= 2 else kwargs.get("prediction") or kwargs.get("pred")
+    score, feedback = _score_and_feedback(example, prediction)
+
+    # GEPA: 5 positional args → return Prediction with score + feedback.
+    # Note: GEPA passes pred_name (str) and pred_trace (list).
+    if len(args) >= 5:
+        return dspy.Prediction(score=score, feedback=feedback)
+
+    # MIPROv2 / Evaluate: return a float.
+    return score
 
 
 def _parse_score(value) -> float:
