@@ -154,9 +154,13 @@ def evolve(
     start_time = time.time()
 
     try:
+        # DSPy 3.1+ renamed max_steps. Use max_metric_calls as a rough
+        # equivalent (iterations × candidates-per-step budget). GEPA also
+        # requires a reflection_lm — reuse the configured default LM.
         optimizer = dspy.GEPA(
             metric=skill_fitness_metric,
-            max_steps=iterations,
+            max_metric_calls=max(20, iterations * 10),
+            reflection_lm=dspy.settings.lm,
         )
 
         optimized_module = optimizer.compile(
