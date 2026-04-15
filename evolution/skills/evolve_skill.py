@@ -186,7 +186,10 @@ def evolve(
 
     # ── 7. Validate evolved skill ───────────────────────────────────────
     console.print(f"\n[bold]Validating evolved skill[/bold]")
-    evolved_constraints = validator.validate_all(evolved_body, "skill", baseline_text=skill["body"])
+    # Upstream bug fix: validator checks for YAML frontmatter but body has
+    # none by design. Pass the reassembled full skill (frontmatter + body)
+    # so skill_structure check can see the frontmatter.
+    evolved_constraints = validator.validate_all(evolved_full, "skill", baseline_text=skill["raw"])
     all_pass = True
     for c in evolved_constraints:
         icon = "✓" if c.passed else "✗"
