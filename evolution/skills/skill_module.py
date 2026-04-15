@@ -84,33 +84,37 @@ def find_skill(skill_name: str, hermes_agent_path: Path) -> Optional[Path]:
 class SkillModule(dspy.Module):
     """A DSPy module that wraps a skill file for optimization.
 
-    The skill text (body) is the parameter that GEPA optimizes.
-    On each forward pass, the module:
-    1. Uses the skill text as instructions
-    2. Processes the task input
-    3. Returns the agent's response
+    The skill text (body) is the signature's *instructions*, so GEPA
+    mutates it directly. Previously the skill text was passed as a
+    runtime input field — GEPA could only touch the wrapper signature's
+    docstring, leaving the skill text identical and producing eval-score
+    improvements that never made it back into the SKILL.md file.
     """
-
-    class TaskWithSkill(dspy.Signature):
-        """Complete a task following the provided skill instructions.
-
-        You are an AI agent following specific skill instructions to complete a task.
-        Read the skill instructions carefully and follow the procedure described.
-        """
-        skill_instructions: str = dspy.InputField(desc="The skill instructions to follow")
-        task_input: str = dspy.InputField(desc="The task to complete")
-        output: str = dspy.OutputField(desc="Your response following the skill instructions")
 
     def __init__(self, skill_text: str):
         super().__init__()
-        self.skill_text = skill_text
-        self.predictor = dspy.ChainOfThought(self.TaskWithSkill)
+        self._initial_skill_text = skill_text
+        # Dynamic signature whose instructions ARE the skill text.
+        # dspy.Signature with a string spec creates a Signature class
+        # on the fly; we then override its instructions so GEPA sees
+        # skill_text as the parameter to optimize.
+        sig = dspy.Signature(
+            'task_input -> output',
+            instructions=skill_text,
+        )
+        self.predictor = dspy.ChainOfThought(sig)
+
+    @property
+    def skill_text(self) -> str:
+        """Return the current (possibly evolved) skill text — i.e. the
+        predictor's live instructions after optimization."""
+        try:
+            return self.predictor.signature.instructions or self._initial_skill_text
+        except Exception:
+            return self._initial_skill_text
 
     def forward(self, task_input: str) -> dspy.Prediction:
-        result = self.predictor(
-            skill_instructions=self.skill_text,
-            task_input=task_input,
-        )
+        result = self.predictor(task_input=task_input)
         return dspy.Prediction(output=result.output)
 
 
