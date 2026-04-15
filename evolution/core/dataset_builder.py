@@ -132,17 +132,24 @@ class SyntheticDatasetBuilder:
                 num_cases=n,
             )
 
-        # Parse the generated test cases
+        # Parse the generated test cases (tolerate loose JSON from local LMs)
+        import re
+        from json_repair import repair_json
+        raw = result.test_cases
         try:
-            cases_raw = json.loads(result.test_cases)
+            cases_raw = json.loads(raw)
         except json.JSONDecodeError:
-            # Try to extract JSON from the response
-            import re
-            match = re.search(r'\[.*\]', result.test_cases, re.DOTALL)
-            if match:
-                cases_raw = json.loads(match.group())
-            else:
-                raise ValueError(f"Could not parse test cases from LLM output: {result.test_cases[:200]}")
+            match = re.search(r'\[.*\]', raw, re.DOTALL)
+            candidate = match.group() if match else raw
+            try:
+                cases_raw = json.loads(candidate)
+            except json.JSONDecodeError:
+                repaired = repair_json(candidate)
+                cases_raw = json.loads(repaired)
+                if not isinstance(cases_raw, list):
+                    raise ValueError(
+                        f"Could not parse test cases from LLM output: {raw[:200]}"
+                    )
 
         examples = [
             EvalExample(
