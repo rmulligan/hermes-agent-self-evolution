@@ -23,10 +23,18 @@ class EvolutionConfig:
     judge_model: str = "openai/gpt-4.1"  # Model for dataset generation
 
     # Constraints
-    max_skill_size: int = 15_000  # 15KB default
+    max_skill_size: int = 15_000  # 15KB absolute cap, covers all size growth
     max_tool_desc_size: int = 500  # chars
     max_param_desc_size: int = 200  # chars
-    max_prompt_growth: float = 0.2  # 20% max growth over baseline
+    # Growth limit is primarily a safety rail for Phase 3 (system prompt
+    # sections) where large expansions blow the caching boundary. For
+    # Phase 1 skill evolution the 15KB absolute cap is the real ceiling
+    # and the growth rail just blocks genuinely useful restructures —
+    # we've seen GEPA produce +85% larger skills that are strictly more
+    # detailed and well-organized than the originals. Default is now
+    # 1.5 (150%) for skill evolution; override via
+    # LILLY_MAX_PROMPT_GROWTH env var or direct config.
+    max_prompt_growth: float = float(os.getenv('LILLY_MAX_PROMPT_GROWTH', '1.5'))
 
     # Eval dataset
     eval_dataset_size: int = 20  # Total examples to generate
